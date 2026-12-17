@@ -1,0 +1,366 @@
+def qbe = newView('IntegrationQueue_c')
+def iba = newView('CseAsset')
+def POST_param = []
+def products_map = [:]
+def products_list = []
+def apiResponse, activationApiResponse
+def log = "Executing function.\n"
+def totalRecordsFound = 0
+def totalRecordsUpdated = 0
+def contract_term, period;
+ def maint_bill_to_party_number
+  def maint_bill_to_acct_number
+  def maint_bill_to_site_id
+def cloud_bill_to_party_number
+  def cloud_bill_to_acct_number
+  def cloud_bill_to_site_id
+def header_bill_to_acct_number
+    def header_bill_to_site_id
+def reportRequest =
+[
+    byPassCache :true,
+    flattenXML :false,
+    reportAbsolutePath :"/Custom/Data Integration/Within Fusion/Quickbase to Subscription/Subscription Report.xdo",
+    sizeOfDataChunkDownload :-1
+]
+
+//fetching the report
+  def report = adf.webServices.InvokeSubscriptionReport.runReport(reportRequest, "")
+  def decoded_report_string = decodeBase64(report.reportBytes)
+println(decoded_report_string)
+
+//removing the header and splitting from <G_1>
+
+def raw_report_data 
+if(decoded_report_string.contains("<G_1>")){
+  raw_report_data = decoded_report_string.split("<G_1>")
+  raw_report_data = raw_report_data[1..-1] }
+
+// removing the </G_1> tag  * all_records_arary contains only rows in string format
+def all_records_array = raw_report_data.collect { 
+  single_record -> single_record.split("</G_1>")[0].trim()
+}
+
+for(single_row in all_records_array){  // single row is in string format
+  //splitting single row for traversal on each column
+  def data_map = [:]
+  def each_record_array = single_row.split('><')  
+
+  //traversing a single row to retrieve all columns of that row
+  for(singleValue in each_record_array){
+    def col_name = substringAfter(singleValue,"</")
+    def single_value = substringAfter(substringBefore(singleValue,"</"),">")
+    if (single_value == "Annual"){
+        single_value = "YR"
+    }
+    if (single_value == "Monthly"){
+        single_value = "MO"
+    }
+    if (single_value == "Quarterly"){
+        single_value = "QTR"
+    }
+    if(contains(col_name,">"))
+       col_name = substringBefore(col_name,">")
+    data_map.put(col_name,single_value)
+  }
+  println("data map" + data_map)
+  
+  def serialNumber = data_map.SERIAL_NUMBER 
+  def assetId
+  iba.appendViewCriteria("SerialNumberInputTrans = '${serialNumber}'")
+iba.executeQuery()
+if(iba.hasNext()){
+  def temp = iba.next()
+  assetId = temp.AssetId
+}
+  if(contains(data_map.CONTRACT_TENURE,'onth')){
+  String[] terms = data_map.CONTRACT_TENURE.split(" ");
+
+        int years = Integer.parseInt(terms[0]);
+        int months = Integer.parseInt(terms[2]);
+//println("Years: " + years);
+//println("Months: " + months);
+    contract_term = years * 12 + months;
+    period = 'MO'
+  }else {
+     contract_term = substringBefore(data_map.CONTRACT_TENURE," ")
+    period = 'YR'
+  }
+  
+  try{
+ /*---------------------------------------Only Modem-------------------------------------------*/
+    
+  if (data_map.containsKey("MODEM_BILLING_CYCLE")) {
+    products_map = [
+            "ProductName": data_map.MODEM_PART_NUMBER,
+            "Quantity": 1,
+            "StartDate": data_map.INSTALLATION_DATE,
+            "Duration": contract_term,
+            "Period": period,
+            "BillingFrequency": data_map.MODEM_BILLING_CYCLE,
+            "BillToPartyNumber": "M2M-"+data_map.BILL_TO_CUSTOMER_NUMBER,
+            "BillToAccountNumber": data_map.BILL_TO_CUSTOMER_NUMBER,
+            "BillToSiteUseId":data_map.BILL_TO_SITE_USE_ID,
+            "ShipToPartyId": data_map.SHIP_TO_PARTY_ID,
+            "ShipToPartySiteId": data_map.SHIP_TO_PARTY_SITE_ID,
+            "ThirdPartyCloudBilling_c": data_map.THIRD_PARTY_CLOUD_BILLING,
+            "ThirdPartyMaintenance_c": data_map.THIRD_PARTY_MAINTENANCE,
+            "ThirdPartyCloudAccess_c": data_map.THIRD_PARTY_CLOUD_ACCESS,
+            "PriceIncreaseRate_c": data_map.PRICE_INCREASE_RATE,
+            "SalesPerson_c":data_map.SALES_MANAGER,
+            "charges": [
+                [
+                    "ChargeName": "Recurring Sale Price",
+                    "ChargeDefinition": "QP_RECURRING_SALE_PRICE",
+                    "PriceType": "RECURRING",
+                    "PricePeriodicity": "YR",
+                    "BillingFreq": data_map.MODEM_BILLING_CYCLE,
+                    "UnitListPrice": data_map.MODEM_AMOUNT
+                ]
+            ],
+            "associatedAsset":[
+              [
+                  "AssetId": assetId        
+              ]
+            ]
+        ]
+    products_list.add(products_map)
+    products_map = []
+}
+
+/*---------------------------------------Only Maintenance-------------------------------------------*/
+if (data_map.containsKey("MAINT_BILLING_CYCLE")) {
+  if(data_map.THIRD_PARTY_MAINTENANCE != null){
+    maint_bill_to_party_number = "M2M-" + data_map.THIRD_PARTY_BILLER_INFORMATION
+    maint_bill_to_acct_number = data_map.THIRD_PARTY_BILLER_INFORMATION
+    maint_bill_to_site_id = data_map.THIRD_PARTY_BILL_TO_SITE_USE_ID
+  }
+  else{
+    maint_bill_to_party_number = "M2M-" + data_map.BILL_TO_CUSTOMER_NUMBER
+    maint_bill_to_acct_number = data_map.BILL_TO_CUSTOMER_NUMBER
+    maint_bill_to_site_id = data_map.BILL_TO_SITE_USE_ID
+  }
+    products_map = [
+            "ProductName": data_map.MAINT_PART_NUMBER,
+            "Quantity": 1,
+            "StartDate": data_map.INSTALLATION_DATE,
+            "Duration": contract_term,
+            "Period": period,
+            "BillingFrequency": data_map.MAINT_BILLING_CYCLE,
+            "BillToPartyNumber": maint_bill_to_party_number,
+            "BillToAccountNumber": maint_bill_to_acct_number,
+            "BillToSiteUseId":maint_bill_to_site_id,
+            "ShipToPartyId": data_map.SHIP_TO_PARTY_ID,
+            "ShipToPartySiteId": data_map.SHIP_TO_PARTY_SITE_ID,
+            "ThirdPartyCloudBilling_c": data_map.THIRD_PARTY_CLOUD_BILLING,
+            "ThirdPartyMaintenance_c": data_map.THIRD_PARTY_MAINTENANCE,
+            "ThirdPartyCloudAccess_c": data_map.THIRD_PARTY_CLOUD_ACCESS,
+            "PriceIncreaseRate_c": data_map.PRICE_INCREASE_RATE,
+            "SalesPerson_c":data_map.SALES_MANAGER,
+            "charges": [
+                [
+                    "ChargeName": "Recurring Sale Price",
+                    "ChargeDefinition": "QP_RECURRING_SALE_PRICE",
+                    "PriceType": "RECURRING",
+                    "PricePeriodicity": "YR",
+                    "BillingFreq": data_map.MAINT_BILLING_CYCLE,
+                    "UnitListPrice": data_map.MAINTENANCE_AMT
+                ]
+            ],
+            "associatedAsset":[
+              [
+                  "AssetId": assetId        
+              ]
+            ]
+        ]
+  
+  products_list.add(products_map)
+  products_map = []
+}
+
+  
+  /*---------------------------------------Only Cloud-------------------------------------------*/
+   if (data_map.containsKey("CLOUD_BILLING_CYCLE")){
+     if(data_map.THIRD_PARTY_CLOUD_BILLING != null){
+    cloud_bill_to_party_number = "M2M-" + data_map.THIRD_PARTY_BILLER_INFORMATION
+    cloud_bill_to_acct_number = data_map.THIRD_PARTY_BILLER_INFORMATION
+    cloud_bill_to_site_id = data_map.THIRD_PARTY_BILL_TO_SITE_USE_ID
+  }
+  else{
+    cloud_bill_to_party_number = "M2M-" + data_map.BILL_TO_CUSTOMER_NUMBER
+    cloud_bill_to_acct_number = data_map.BILL_TO_CUSTOMER_NUMBER
+    cloud_bill_to_site_id = data_map.BILL_TO_SITE_USE_ID
+  }
+      products_map = [
+            "ProductName": data_map.CLOUD_PART_NUMBER,
+            "Quantity": 1,
+            "StartDate": data_map.INSTALLATION_DATE,
+            "Duration": contract_term,
+            "Period": period,
+            "BillingFrequency": data_map.CLOUD_BILLING_CYCLE,
+            "BillToPartyNumber": cloud_bill_to_party_number,
+            "BillToAccountNumber": cloud_bill_to_acct_number,
+            "BillToSiteUseId":cloud_bill_to_site_id,
+            "ShipToPartyId": data_map.SHIP_TO_PARTY_ID,
+            "ShipToPartySiteId": data_map.SHIP_TO_PARTY_SITE_ID,
+           "ThirdPartyCloudBilling_c": data_map.THIRD_PARTY_CLOUD_BILLING,
+            "ThirdPartyMaintenance_c": data_map.THIRD_PARTY_MAINTENANCE,
+            "ThirdPartyCloudAccess_c": data_map.THIRD_PARTY_CLOUD_ACCESS,
+            "PriceIncreaseRate_c": data_map.PRICE_INCREASE_RATE,
+            "SalesPerson_c":data_map.SALES_MANAGER,
+            "charges": [
+                [
+                    "ChargeName": "Recurring Sale Price",
+                    "ChargeDefinition": "QP_RECURRING_SALE_PRICE",
+                    "PriceType": "RECURRING",
+                    "PricePeriodicity": "YR",
+                    "BillingFreq": data_map.CLOUD_BILLING_CYCLE,
+                    "UnitListPrice": data_map.CLOUD_AMOUNT
+                ]
+            ],
+            "associatedAsset":[
+              [
+                  "AssetId": assetId        
+              ]
+            ]
+        ]
+     
+     products_list.add(products_map)
+     products_map = []
+    }
+    
+  if(data_map.THIRD_PARTY_CLOUD_BILLING != null && data_map.THIRD_PARTY_MAINTENANCE != null){
+         header_bill_to_acct_number =  data_map.THIRD_PARTY_BILLER_INFORMATION
+         header_bill_to_site_id = data_map.THIRD_PARTY_BILL_TO_SITE_USE_ID
+    }else{
+         header_bill_to_acct_number = data_map.BILL_TO_CUSTOMER_NUMBER
+         header_bill_to_site_id = data_map.BILL_TO_SITE_USE_ID
+    }
+  
+  POST_param = [
+    "SubscriptionNumber":today().format("yyyyMMdd") + "-" + Math.random().toString().substring(2, 6),
+    "BusinessUnitId": 300000003455088,
+    "LegalEntityId": data_map.LEGAL_ENTITY_ID,
+    "SubscriptionProfileId": data_map.SUBSCRIPTION_PROFILE,
+    "PrimaryPartyId": data_map.PRIMARY_PARTY_ID,
+    "Currency": "USD",
+    "StartDate": data_map.INSTALLATION_DATE,
+    "Duration": contract_term,
+    "Period": period,
+    "DefinitionOrganizationId": 300000003976615,
+     "BillToAccountNumber": header_bill_to_acct_number,
+    "BillToSiteUseId": header_bill_to_site_id,
+    "InternalApproval": "NOTREQUIRED",
+    "GenerateBillingSchedule": "Y",
+    "ContractNumber_c": data_map.CONTRACT_NUMBER,
+    "SubscriptionType_c": "CONTRACT_BILLING",
+    "ThirdPartyBillerInformation_c": data_map.THIRD_PARTY_BILLER_INFORMATION,
+    "SalesOrderNumber_c": data_map.SALES_ORDER_NUMBER,
+    "products": products_list
+  ]
+  
+  products_list = []
+  println("Payload " + POST_param)
+    log = log + "Payload \n"
+    log = log + POST_param
+  totalRecordsFound++
+  apiResponse = adf.webServices.CreateSubscription.POST(POST_param)
+  println("apiResponse " + apiResponse.SubscriptionNumber)
+    def result
+  if(apiResponse != null || apiResponse != ""){
+    def conn = adf.webServices.ActivateSubscription
+      def httpHeaders=['Content-Type':'application/vnd.oracle.adf.action+json']
+      conn.requestHTTPHeaders=httpHeaders
+    activationApiResponse = conn.POST(apiResponse.SubscriptionNumber)
+    println("activation response " + activationApiResponse)
+    
+     def record_id = data_map.RECORD_ID
+     println("record_id " + record_id)
+     qbe.appendViewCriteria("Id = ${record_id}")
+    qbe.executeQuery()
+    if(qbe.hasNext()){
+      def temp = qbe.next()
+      println("Subscription Status in first if: " + temp.getAttribute("SubscriptionStatus_c"))
+      result = temp.getAttribute("Result_c") 
+      if(result != null){
+        if(result.startsWith("Subscription could not be created. An error occured."))
+           result = "Subscription Number " + apiResponse.SubscriptionNumber + " is created"
+        else
+           result = result + " Subscription Number " + apiResponse.SubscriptionNumber + " is created"
+      }else{
+        result = "Subscription Number " + apiResponse.SubscriptionNumber + " is created"
+      }
+      
+      def qb_payload = [
+        SubscriptionNumber_c : apiResponse.SubscriptionNumber,
+        SubscriptionId_c : apiResponse.SubscriptionId,
+        SubscriptionStatus_c : "Processed",
+        Result_c : result
+      ]
+      def qb_response = adf.webServices.QuickBase_REST.PATCH(record_id, qb_payload)
+      println("check" + qb_response)
+   log = log + "Record with " + temp.getAttribute("RecordName") +" is processed.\n"
+   log = log + "Subscription Number " + apiResponse.SubscriptionNumber + " is created.\n"
+   totalRecordsUpdated++
+    }  
+  }else {
+    def record_id = data_map.RECORD_ID
+    qbe.appendViewCriteria("Id = ${record_id}")
+    qbe.executeQuery()
+    if(qbe.hasNext()){
+      def temp = qbe.next()
+       result = temp.getAttribute("Result_c")
+      if(result != null){
+        result = result + " Subscription could not be created. An error occured."
+      }else{
+        result = "Subscription could not be created. An error occured."
+      }
+      def qb_payload = [
+        SubscriptionStatus_c : "Errored",
+        Result_c : result
+      ]
+      try{
+      def qb_response = adf.webServices.QuickBase_REST.PATCH(record_id, qb_payload)
+      log = log + "Record with " + temp.getAttribute("RecordName") + " could not be processed.\n"
+ log = log + "Unfortunately, subscription couldn't be created for the record " + temp.getAttribute("RecordName") + "\n"
+      }
+       catch(Exception patchError)
+      {
+        println("Code not execured failed at record: "+record_id)
+        println("Error: " + patchError.getMessage())
+      }
+    }
+}
+  }catch(Exception e){
+    def record_id = data_map.RECORD_ID
+    qbe.appendViewCriteria("Id = ${record_id}")
+    qbe.executeQuery()
+    if(qbe.hasNext()){
+      def temp = qbe.next()
+      //temp.setAttribute("SubscriptionStatus_c","Errored")
+      def result = temp.getAttribute("Result_c") 
+      if(result != null){
+        result = result + " Subscription could not be created. An error occured."
+      }else{
+        result = "Subscription could not be created. An error occured."
+      }
+      def qb_payload = [
+        SubscriptionStatus_c : "Errored",
+        Result_c : result
+      ]
+      try
+      {
+      def qb_response = adf.webServices.QuickBase_REST.PATCH(record_id, qb_payload)
+      }
+       catch(Exception patchReqError)
+      {
+        println("Code not execured failed at record: "+record_id)
+        println("Error: " + patchReqError.getMessage())
+      }
+    log = log + "Record with " + temp.getAttribute("RecordName") + " could not be processed.\n"
+     log = log + "Unfortunately, subscription couldn't be created for the record " + temp.getAttribute("RecordName") +"\n"
+  }
+}
+}
+log = log + "Total Records Found : " + totalRecordsFound + "\nTotal Records Updated: " + totalRecordsUpdated
+return log
